@@ -106,10 +106,15 @@ function Read-Shared([string]$file) {
     } finally { $fs.Close() }
 }
 
-function Get-LatestLink([string]$cacheFile) {
+function Get-Links([string]$cacheFile) {
     $text = [Text.Encoding]::GetEncoding(28591).GetString((Read-Shared $cacheFile))
     $urls = [regex]::Matches($text, 'https://[\x21-\x7e]+') | ForEach-Object { $_.Value } |
         Where-Object { $_ -like '*authkey=*' -and ($_ -like '*GachaLog*' -or $_ -like '*gacha*') }
+    return @($urls)
+}
+
+# Prefer the last API call (getGachaLog), else the last gacha page URL.
+function Select-Latest([string[]]$urls) {
     if (-not $urls) { return $null }
     $api = @($urls | Where-Object { $_ -like '*GachaLog*' })
     if ($api.Count) { return $api[-1] }
@@ -173,21 +178,23 @@ function Invoke-Main([string]$Game, [string]$Mode) {
     Write-Host "Game data folder : $dataDir"
 
     if ($Mode -eq 'watch') {
-        $baseline = $null
-        try { $baseline = Get-LatestLink (Find-CacheFile $dataDir) } catch { }
+        # The cache file is not strictly chronological, so compare all links, not just the last one.
+        $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+        try { foreach ($u in (Get-Links (Find-CacheFile $dataDir))) { [void]$seen.Add($u) } } catch { }
         Write-Host "`nWaiting for you to open the $($g.Name) history page (or the next page)... Ctrl+C to stop." -ForegroundColor Yellow
         $start = Get-Date
         while ($Timeout -le 0 -or ((Get-Date) - $start).TotalSeconds -lt $Timeout) {
             Start-Sleep -Milliseconds ([int]($Interval * 1000))
-            try { $url = Get-LatestLink (Find-CacheFile $dataDir) } catch { continue }
-            if ($url -and $url -ne $baseline) { Show-Link $url; return }
+            try { $all = Get-Links (Find-CacheFile $dataDir) } catch { continue }
+            $url = Select-Latest @($all | Where-Object { -not $seen.Contains($_) })
+            if ($url) { Show-Link $url; return }
         }
         Fail 'Timed out waiting for a new link.'
     }
 
     $cache = Find-CacheFile $dataDir
     Write-Host "Web cache file   : $cache"
-    $url = Get-LatestLink $cache
+    $url = Select-Latest (Get-Links $cache)
     if (-not $url) {
         Fail "No draw history link in the cache yet.`nOpen the history page in-game, then run again (or use watch mode)."
     }
