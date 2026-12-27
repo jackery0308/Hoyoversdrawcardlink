@@ -47,6 +47,17 @@ class ParseTests(unittest.TestCase):
                              Path("D:/HoYo/Star Rail/Game/StarRail_Data"))
 
 
+class CachedLinkTests(unittest.TestCase):
+    def test_missing_cache_is_empty(self):
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(gl.cached_links(Path(tmp)), [])
+
+    def test_new_link_found_even_when_not_last_in_file(self):
+        seen = set(gl.extract_gacha_urls(fake_cache(OLD)))
+        now = gl.extract_gacha_urls(fake_cache(NEW, OLD))
+        self.assertEqual(gl.pick_latest(u for u in now if u not in seen), NEW.decode())
+
+
 class EndToEndTests(unittest.TestCase):
     def setUp(self):
         self.tmp = TemporaryDirectory()

@@ -209,6 +209,14 @@ def clean_url(url: str) -> str:
     return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query, safe="/=")))
 
 
+def cached_links(data_dir: Path) -> list[str]:
+    """Every draw-history URL currently cached; empty if there is no cache yet."""
+    try:
+        return extract_gacha_urls(read_bytes(find_cache_file(data_dir)))
+    except (LinkError, OSError):
+        return []
+
+
 def latest_link(cache_file: Path) -> Optional[str]:
     return pick_latest(extract_gacha_urls(read_bytes(cache_file)))
 
@@ -281,22 +289,17 @@ def cmd_fetch(game: Game, args: argparse.Namespace) -> int:
 
 def cmd_watch(game: Game, args: argparse.Namespace) -> int:
     data_dir = get_data_dir(game, args.path)
-    try:
-        baseline = latest_link(find_cache_file(data_dir))
-    except LinkError:
-        baseline = None  # no cache yet; the first link that appears is new
+    # The cache file is not strictly chronological, so compare all links, not just the last one.
+    seen = set(cached_links(data_dir))
     print(f"\nWaiting for you to open the {game.name} history page "
           f"(or the next page)... Ctrl+C to stop.")
     deadline = time.monotonic() + args.timeout if args.timeout else None
     try:
         while deadline is None or time.monotonic() < deadline:
             time.sleep(args.interval)
-            try:
-                # Re-resolve each time: a game update may add a new webCaches folder.
-                url = latest_link(find_cache_file(data_dir))
-            except LinkError:
-                continue
-            if url and url != baseline:
+            # Re-resolves each time: a game update may add a new webCaches folder.
+            url = pick_latest(u for u in cached_links(data_dir) if u not in seen)
+            if url:
                 report(url, args)
                 return 0
     except KeyboardInterrupt:
